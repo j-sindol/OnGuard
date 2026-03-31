@@ -236,7 +236,9 @@ public class GpsService {
         User opponent = userRepository.findByKakaoId(opponentKakaoId).orElse(null);
         if (opponent == null) {
             log.warn("getSessionOpponentCountry: opponentKakaoId={} not found in DB", opponentKakaoId);
-            return new GpsSessionResponse("알 수 없는 위치");
+            return GpsSessionResponse.builder()
+                    .country("알 수 없는 위치")
+                    .build();
         }
 
         String redisKey = CALL_GPS_KEY_PREFIX + channelName + ":" + opponent.getId();
@@ -245,7 +247,9 @@ public class GpsService {
         if (jsonValue == null) {
             log.warn("getSessionOpponentCountry: no session GPS found - channel={}, opponentKakaoId={}",
                     channelName, opponentKakaoId);
-            return new GpsSessionResponse("알 수 없는 위치");
+            return GpsSessionResponse.builder()
+                    .country("알 수 없는 위치")
+                    .build();
         }
 
         try {
@@ -257,11 +261,17 @@ public class GpsService {
             String country = geocodingService.getCountryName(lat, lng);
             log.info("Session GPS resolved: channel={}, opponentKakaoId={} -> country={}",
                     channelName, opponentKakaoId, country);
-            return new GpsSessionResponse(country);
+            return GpsSessionResponse.builder()
+                    .country(country)
+                    .lat(lat)
+                    .lng(lng)
+                    .build();
         } catch (Exception e) {
             log.error("Failed to parse session GPS - channel={}, opponentKakaoId={}",
                     channelName, opponentKakaoId, e);
-            return new GpsSessionResponse("알 수 없는 위치");
+            return GpsSessionResponse.builder()
+                    .country("알 수 없는 위치")
+                    .build();
         }
     }
 }

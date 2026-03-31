@@ -202,12 +202,15 @@ fun VideoCallScreen(
                     isRequestingLocation = true
                     android.util.Log.d("CriminalLocation", "딥페이크 감지 → 세션 GPS 조회 — channel: $channelId, opponentKakaoId: $opponentKakaoId")
                     scope.launch {
-                        criminalLocationApi.getOpponentSessionCountry(channelId, opponentKakaoId)
-                            .onSuccess { country ->
-                                android.util.Log.d("CriminalLocation", "세션 GPS 조회 성공 — country: $country")
-                                overlayManager.updateLocation(country, null, null)
-                                financialBlockManager.updateCountry(country)
-                                CriminalLocationBridge.onLocationReceived?.invoke(country, null, null)
+                        criminalLocationApi.getOpponentSessionLocation(channelId, opponentKakaoId)
+                            .onSuccess { data ->
+                                android.util.Log.d("CriminalLocation", "세션 GPS 조회 성공 — country: ${data.country}, lat: ${data.lat}, lng: ${data.lng}")
+                                overlayManager.updateLocation(data.country, data.lat, data.lng)
+                                financialBlockManager.updateCountry(data.country)
+                                if (data.lat != null && data.lng != null) {
+                                    financialBlockManager.updatePinPosition(data.lat, data.lng)
+                                }
+                                CriminalLocationBridge.onLocationReceived?.invoke(data.country, data.lat, data.lng)
                             }
                             .onFailure { e ->
                                 android.util.Log.e("CriminalLocation", "세션 GPS 조회 실패: ${e.message}", e)
@@ -898,12 +901,12 @@ private fun formatDuration(seconds: Int): String {
 }
 
 /**
- * 통화 연결 시 세션 GPS 저장을 위해 캐시된 위치를 조회.
- * 5분 이내 캐시 우선 사용 (나라 특정 목적이므로 높은 정확도 불필요).
- * 반환값: Pair(lat, lng) 또는 null (권한 없음 / 캐시 없음)
+ * 통화 연결 시 세션 GPS 저장을 위해 현재 위치를 조회.
+ * FusedLocationProviderClient.getCurrentLocation() 우선, null이면 getLastKnownLocation() 폴백.
+ * 반환값: Pair(lat, lng) 또는 null (권한 없음 / 측정 실패)
  */
 @android.annotation.SuppressLint("MissingPermission")
-private fun getLastKnownSessionLocation(context: android.content.Context): Pair<Double, Double>? {
+private suspend fun getLastKnownSessionLocation(context: android.content.Context): Pair<Double, Double>? {
     if (androidx.core.content.ContextCompat.checkSelfPermission(
             context, android.Manifest.permission.ACCESS_FINE_LOCATION
         ) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
@@ -914,18 +917,39 @@ private fun getLastKnownSessionLocation(context: android.content.Context): Pair<
         android.util.Log.w("SessionGPS", "위치 권한 없음 — 세션 GPS 저장 생략")
         return null
     }
-    val CACHE_TTL_MS = 5 * 60 * 1000L // 5분
-    val locationManager = context.getSystemService(android.content.Context.LOCATION_SERVICE)
-            as android.location.LocationManager
-    return listOf(
-        android.location.LocationManager.NETWORK_PROVIDER,
-        android.location.LocationManager.GPS_PROVIDER
-    )
-        .mapNotNull { provider ->
-            runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+    return try {
+        val fusedClient = com.google.android.gms.location.LocationServices
+            .getFusedLocationProviderClient(context)
+        val current = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            fusedClient.getCurrentLocation(
+                com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                null
+            ).addOnSuccessListener { location ->
+                cont.resumeWith(Result.success(location?.let { Pair(it.latitude, it.longitude) }))
+            }.addOnFailureListener { e ->
+                android.util.Log.w("SessionGPS", "getCurrentLocation 실패: ${e.message}")
+                cont.resumeWith(Result.success(null))
+            }
         }
-        .firstOrNull { System.currentTimeMillis() - it.time < CACHE_TTL_MS }
-        ?.let { Pair(it.latitude, it.longitude) }
+        if (current != null) return current
+
+        // 폴백: getLastKnownLocation
+        android.util.Log.w("SessionGPS", "getCurrentLocation null — getLastKnownLocation 폴백")
+        val locationManager = context.getSystemService(android.content.Context.LOCATION_SERVICE)
+                as android.location.LocationManager
+        listOf(
+            android.location.LocationManager.NETWORK_PROVIDER,
+            android.location.LocationManager.GPS_PROVIDER
+        )
+            .mapNotNull { provider ->
+                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+            }
+            .maxByOrNull { it.time }
+            ?.let { Pair(it.latitude, it.longitude) }
+    } catch (e: Exception) {
+        android.util.Log.w("SessionGPS", "위치 측정 예외: ${e.message}")
+        null
+    }
 }
 
 /*

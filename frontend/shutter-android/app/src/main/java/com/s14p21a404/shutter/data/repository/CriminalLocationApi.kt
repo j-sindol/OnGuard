@@ -35,11 +35,10 @@ class CriminalLocationApi(private val apiService: ApiService) {
     }
 
     /**
-     * 딥페이크 감지 시 상대방의 저장된 세션 GPS를 조회해 국가명 반환.
-     * 실패 시 "알 수 없는 위치" 반환 (예외를 Result.failure로 래핑)
+     * 딥페이크 감지 시 상대방의 저장된 세션 GPS를 조회해 국가명 + 위도/경도 반환.
      */
-    suspend fun getOpponentSessionCountry(channelName: String, opponentKakaoId: Long): Result<String> = runCatching {
-        apiService.getSessionOpponentGps(channelName, opponentKakaoId).data.country
+    suspend fun getOpponentSessionLocation(channelName: String, opponentKakaoId: Long): Result<com.s14p21a404.shutter.network.GpsSessionData> = runCatching {
+        apiService.getSessionOpponentGps(channelName, opponentKakaoId).data
     }
 }
 

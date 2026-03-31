@@ -246,6 +246,8 @@ data class GpsSessionRequestBody(
 /** 딥페이크 감지 시 상대방 GPS 조회 응답에서 data 필드 */
 data class GpsSessionData(
     val country: String,
+    val lat: Double?,
+    val lng: Double?,
 )
 
 /** 통화 세션 상대방 위치 조회 응답 */

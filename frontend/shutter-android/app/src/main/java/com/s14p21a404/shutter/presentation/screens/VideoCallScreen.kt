@@ -202,12 +202,15 @@ fun VideoCallScreen(
                     isRequestingLocation = true
                     android.util.Log.d("CriminalLocation", "딥페이크 감지 → 세션 GPS 조회 — channel: $channelId, opponentKakaoId: $opponentKakaoId")
                     scope.launch {
-                        criminalLocationApi.getOpponentSessionCountry(channelId, opponentKakaoId)
-                            .onSuccess { country ->
-                                android.util.Log.d("CriminalLocation", "세션 GPS 조회 성공 — country: $country")
-                                overlayManager.updateLocation(country, null, null)
-                                financialBlockManager.updateCountry(country)
-                                CriminalLocationBridge.onLocationReceived?.invoke(country, null, null)
+                        criminalLocationApi.getOpponentSessionLocation(channelId, opponentKakaoId)
+                            .onSuccess { data ->
+                                android.util.Log.d("CriminalLocation", "세션 GPS 조회 성공 — country: ${data.country}, lat: ${data.lat}, lng: ${data.lng}")
+                                overlayManager.updateLocation(data.country, data.lat, data.lng)
+                                financialBlockManager.updateCountry(data.country)
+                                if (data.lat != null && data.lng != null) {
+                                    financialBlockManager.updatePinPosition(data.lat, data.lng)
+                                }
+                                CriminalLocationBridge.onLocationReceived?.invoke(data.country, data.lat, data.lng)
                             }
                             .onFailure { e ->
                                 android.util.Log.e("CriminalLocation", "세션 GPS 조회 실패: ${e.message}", e)

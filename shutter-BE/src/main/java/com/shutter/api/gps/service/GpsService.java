@@ -214,9 +214,12 @@ public class GpsService {
     public void saveSessionLocation(Long userId, GpsSessionRequest request) {
         String redisKey = CALL_GPS_KEY_PREFIX + request.getChannelName() + ":" + userId;
         try {
+            String country = geocodingService.getCountryName(request.getLat(), request.getLng());
+
             Map<String, Object> locationData = new HashMap<>();
             locationData.put("lat", request.getLat());
             locationData.put("lng", request.getLng());
+            locationData.put("country", country);
             locationData.put("saved_at", LocalDateTime.now().toString());
 
             String value = objectMapper.writeValueAsString(locationData);
@@ -257,10 +260,13 @@ public class GpsService {
             Map<String, Object> locationData = objectMapper.readValue(jsonValue, Map.class);
             double lat = Double.parseDouble(locationData.get("lat").toString());
             double lng = Double.parseDouble(locationData.get("lng").toString());
+            String country = (locationData.get("country") != null) 
+                    ? locationData.get("country").toString() 
+                    : geocodingService.getCountryName(lat, lng); // 하위 호환성 (기존 데이터 대응)
 
-            String country = geocodingService.getCountryName(lat, lng);
-            log.info("Session GPS resolved: channel={}, opponentKakaoId={} -> country={}",
+            log.info("Session GPS resolved from Redis: channel={}, opponentKakaoId={} -> country={}",
                     channelName, opponentKakaoId, country);
+
             return GpsSessionResponse.builder()
                     .country(country)
                     .lat(lat)

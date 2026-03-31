@@ -32,7 +32,7 @@ public class AlertController {
     @GetMapping("/logs/{wardId}")
     public ResponseEntity<ApiResponse<AlertLogsResponse>> getAlertLogs(
             @AuthenticationPrincipal Long userId,
-            @PathVariable("wardId") Long wardId) {
+            @PathVariable("wardId") Long wardId) {  
         
         AlertLogsResponse responses = alertService.getAlertLogs(wardId);
         return ResponseEntity.ok(ApiResponse.of("알림 로그 조회 성공", responses));

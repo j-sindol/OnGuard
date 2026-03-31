@@ -61,6 +61,7 @@ async def faceswap_ws(ws: WebSocket):
     await ws.accept()
     log.info("클라이언트 연결됨")
 
+이거
     source_face = None
 
     try:

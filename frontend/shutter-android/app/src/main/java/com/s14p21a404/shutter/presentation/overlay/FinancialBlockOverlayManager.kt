@@ -156,6 +156,9 @@ class FinancialBlockOverlayManager(private val context: Context) {
         // 카운트다운 초기화
         countdownSeconds = 5
 
+        // WarningOverlayManager에서 캐시된 위치 정보 동기화 (데이터 재사용)
+        syncCacheFromWarningOverlay()
+
         // 전체 화면을 덮는 단일 윈도우 (터치 차단)
         addOverlay(
             view = buildFullScreenOverlay(isInApp),
@@ -176,6 +179,36 @@ class FinancialBlockOverlayManager(private val context: Context) {
         // show 이전에 수신된 국기/위경도 데이터를 뷰에 반영
         if (isInApp) {
             handler.postDelayed({ applyCachedData() }, 200)
+        }
+    }
+
+    /**
+     * WarningOverlayManager에서 캐시된 위치 정보를 가져와 동기화한다.
+     * FCM/세션GPS 조회 결과가 WarningOverlayManager에 먼저 도착한 경우
+     * 이 데이터를 재사용하여 로딩 지연을 방지한다.
+     */
+    private fun syncCacheFromWarningOverlay() {
+        try {
+            val warningManager = com.s14p21a404.shutter.di.ServiceLocator.getInstance(context).warningOverlayManager
+            val cachedCountry = warningManager.getCachedCountryName()
+            val cachedLatVal = warningManager.getCachedLat()
+            val cachedLngVal = warningManager.getCachedLng()
+
+            Log.d(TAG, "syncCacheFromWarningOverlay: country=$cachedCountry, lat=$cachedLatVal, lng=$cachedLngVal")
+
+            // 현재 캐시가 비어있거나 "위치 확인 중..."이면 WarningOverlayManager 데이터로 덮어쓰기
+            if (cachedCountry != null && cachedCountryName == "위치 확인 중...") {
+                cachedCountryName = cachedCountry
+                cachedCountryCode = countryNameToCode(cachedCountry)
+                Log.d(TAG, "  → 국가명 동기화: $cachedCountry")
+            }
+            if (cachedLatVal != null && cachedLngVal != null && cachedLat == null) {
+                cachedLat = cachedLatVal
+                cachedLng = cachedLngVal
+                Log.d(TAG, "  → 좌표 동기화: ($cachedLatVal, $cachedLngVal)")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "syncCacheFromWarningOverlay 실패: ${e.message}")
         }
     }
 
@@ -248,7 +281,7 @@ class FinancialBlockOverlayManager(private val context: Context) {
             }
         }
 
-        // 핀 위치 (지도 위 절대좌표)
+        // 핀 위치 + 라벨 위치 (지도 위 절대좌표, WarningBottomSheetView 방식과 동일)
         val lat = cachedLat
         val lng = cachedLng
         if (lat != null && lng != null) {
@@ -262,17 +295,37 @@ class FinancialBlockOverlayManager(private val context: Context) {
                 val yRatio = ((90.0 - lat) / 180.0).toFloat().coerceIn(0f, 1f)
 
                 val pinSize = dpToPx(80)
-                val pinX = (mapW * xRatio - pinSize / 2f).toInt().coerceAtLeast(0)
-                val pinY = (mapH * yRatio - pinSize / 2f).toInt().coerceAtLeast(0)
+                val pinX = (mapW * xRatio - pinSize / 2f).toInt().coerceIn(0, (mapW - pinSize).toInt())
+                val pinY = (mapH * yRatio - pinSize / 2f).toInt().coerceIn(0, (mapH - pinSize).toInt())
 
+                // 핀 위치 업데이트
                 pinContainerRef?.let { pin ->
                     (pin.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                         lp.leftMargin = pinX
                         lp.topMargin = pinY
+                        lp.gravity = Gravity.NO_GRAVITY
                         pin.layoutParams = lp
                     }
                 }
-                // labelContainer는 지도 아래 일반 흐름에 있으므로 위치 조작 불필요
+
+                // 라벨은 핀 바로 아래에 위치 (핀을 따라감) - WarningBottomSheetView와 동일한 로직
+                labelContainer?.let { label ->
+                    val labelW = label.width.takeIf { it > 0 } ?: dpToPx(100) // 추정 너비
+                    val pinCenterX = pinX + pinSize / 2
+                    // 라벨 중앙이 핀 중앙에 오도록, 화면 밖으로 나가지 않게 제한
+                    val labelX = (pinCenterX - labelW / 2).coerceIn(dpToPx(8), (mapW - labelW - dpToPx(8)).toInt())
+                    // 핀 하단에서 살짝 겹치도록 -10dp (WarningBottomSheetView와 동일)
+                    val labelY = (pinY + pinSize - dpToPx(10)).coerceIn(0, (mapH - dpToPx(30)).toInt())
+
+                    (label.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                        lp.leftMargin = labelX
+                        lp.topMargin = labelY
+                        lp.gravity = Gravity.NO_GRAVITY
+                        label.layoutParams = lp
+                    }
+                }
+
+                Log.d(TAG, "applyCachedData: pinX=$pinX, pinY=$pinY, mapW=$mapW, mapH=$mapH")
             }
         }
     }
@@ -478,6 +531,8 @@ class FinancialBlockOverlayManager(private val context: Context) {
             clipToPadding = false
         }
 
+        val mapHeight = dpToPx(180) // 라벨이 잘리지 않도록 높이 증가
+
         // 지도 View
         val worldMap = ImageView(context).apply {
             setImageResource(context.resources.getIdentifier("map", "drawable", context.packageName))
@@ -485,7 +540,7 @@ class FinancialBlockOverlayManager(private val context: Context) {
         }
         mapContainer!!.addView(worldMap, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
-            dpToPx(160)
+            mapHeight
         ))
 
         // 핀 컨테이너
@@ -552,33 +607,30 @@ class FinancialBlockOverlayManager(private val context: Context) {
         })
 
         val pinWrapSize = dpToPx(80)
-        val mapHeight = dpToPx(160)
         mapContainer!!.addView(pinContainer, FrameLayout.LayoutParams(pinWrapSize, pinWrapSize).apply {
             leftMargin = dpToPx(80)
             topMargin = (mapHeight * 0.35f).toInt()
         })
 
-        parent.addView(mapContainer, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            mapHeight
-        ).apply { bottomMargin = dpToPx(10) })
-
-        // 국가명 + 국기 (지도 아래 가운데 정렬 — 흰 박스 스타일)
+        // 국가명 + 국기 라벨 (지도 내부에 배치 — 핀을 따라감)
         labelContainer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
                 cornerRadius = dpToPx(6).toFloat()
+                setStroke(dpToPx(1), Color.parseColor("#F3F4F6"))
             }
             elevation = dpToPx(2).toFloat()
-            setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4))
+            translationZ = dpToPx(2).toFloat()
+            setPadding(dpToPx(8), dpToPx(5), dpToPx(8), dpToPx(5))
         }
 
         countryNameTv = TextView(context).apply {
             text = cachedCountryName
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#374151"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.parseColor("#1F2937"))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         labelContainer!!.addView(countryNameTv)
 
@@ -586,19 +638,34 @@ class FinancialBlockOverlayManager(private val context: Context) {
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
         }
-        val flagSize = dpToPx(18)
-        labelContainer!!.addView(flagImageView, LinearLayout.LayoutParams(flagSize, (flagSize * 0.7f).toInt()).apply {
-            marginStart = dpToPx(4)
+        val flagSize = dpToPx(20)
+        labelContainer!!.addView(flagImageView, LinearLayout.LayoutParams(flagSize, dpToPx(14)).apply {
+            marginStart = dpToPx(6)
             gravity = Gravity.CENTER_VERTICAL
         })
 
-        parent.addView(labelContainer, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+        // 라벨을 mapContainer 내부에 추가 (핀 아래 가운데 배치 - 초기값)
+        // 핀 초기 위치: 지도높이 180dp * 0.35 = 63dp (핀 상단), 핀 80dp → 핀 하단 143dp
+        // 라벨은 핀 하단에서 살짝 겹치도록 -10dp → 133dp
+        // 핀 중심 X = leftMargin(80dp) + pinSize(80dp)/2 = 120dp
+        val pinInitialLeftMargin = dpToPx(80)
+        val pinWrapSizeForLabel = dpToPx(80)
+        val estimatedLabelWidth = dpToPx(100) // 라벨 추정 너비
+        val labelInitialLeftMargin = pinInitialLeftMargin + pinWrapSizeForLabel / 2 - estimatedLabelWidth / 2
+
+        mapContainer!!.addView(labelContainer, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dpToPx(8)
+            gravity = Gravity.NO_GRAVITY
+            leftMargin = labelInitialLeftMargin
+            topMargin = dpToPx(133)
         })
+
+        parent.addView(mapContainer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            mapHeight
+        ).apply { bottomMargin = dpToPx(12) })
     }
 
     private fun buildTagsSection(parent: LinearLayout) {

@@ -73,6 +73,11 @@ class WarningOverlayManager(
     @Volatile
     private var receivedLng: Double? = null
 
+    // 캐시된 위치 정보 getter (FinancialBlockOverlayManager 등에서 재사용)
+    fun getCachedCountryName(): String? = receivedCountryName
+    fun getCachedLat(): Double? = receivedLat
+    fun getCachedLng(): Double? = receivedLng
+
     /** 콜백: 전화 종료 */
     var onEndCall: (() -> Unit)? = null
 

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
@@ -47,7 +48,7 @@ class OnDeviceWhisperHelper(private val context: Context) {
                 Log.d("WhisperSTT", "🔄 WhisperKit 모델 사전 로딩 시작 (마이크 접근 없음)... 시도 ${retryCount + 1}/$maxRetries")
 
                 val tempKit = WhisperKit.Builder()
-                    .setModel(WhisperKit.Builder.OPENAI_BASE)
+                    .setModel(WhisperKit.Builder.OPENAI_TINY)
                     .setEncoderBackend(WhisperKit.Builder.CPU_ONLY)
                     .setDecoderBackend(WhisperKit.Builder.CPU_ONLY)
                     .setApplicationContext(context.applicationContext)
@@ -121,6 +122,9 @@ class OnDeviceWhisperHelper(private val context: Context) {
             latestCleanText = ""
             totalAudioBytesFed = 0L
 
+            // 이전 통화에서 취소된 스코프 재생성
+            sttScope = kotlinx.coroutines.CoroutineScope(sttDispatcher + kotlinx.coroutines.SupervisorJob())
+
             // 모델이 아직 로드되지 않았으면 먼저 로드
             if (whisperKit == null) {
                 Log.d("WhisperSTT", "모델 미로드 상태 — preloadModel() 먼저 실행")
@@ -143,7 +147,7 @@ class OnDeviceWhisperHelper(private val context: Context) {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val sttDispatcher = Dispatchers.Default.limitedParallelism(1)
-    private val sttScope = CoroutineScope(sttDispatcher + SupervisorJob())
+    private var sttScope = CoroutineScope(sttDispatcher + SupervisorJob())
 
     fun transcribe(audioChunk: ByteArray) {
         if (whisperKit == null || !isInitialized) {
@@ -195,7 +199,29 @@ class OnDeviceWhisperHelper(private val context: Context) {
     fun release() {
         try {
             isInitialized = false
-            whisperKit?.deinitialize()
+            
+            // 큐에 밀려 있던 이전 통화의 추론 코루틴들 즉시 취소 (메모리 릭 및 크래시 방지)
+            sttScope.cancel()
+            
+            val currentKit = whisperKit
+            whisperKit = null // 포인터를 즉시 해제하여 다음 통화 시 preloadModel()이 정상 동작하도록 유도
+            
+            // 현재 NDK 추론이 진행 중일 때 우회 파기 시 C++ 통신 크래시가 발생할 수 있습니다.
+            // 별도 스레드에서 추론 완료를 기다린 후 안전하게 파기합니다.
+            Thread {
+                var waitCount = 0
+                while (isProcessingChunk && waitCount < 150) { // 최대 15초 대기 (추론 지연 고려)
+                    Thread.sleep(100)
+                    waitCount++
+                }
+                if (isProcessingChunk) {
+                    Log.e("WhisperSTT", "❌ 15초 대기 초과! C++ 추론이 끝나지 않아 강제 파기를 취소합니다. (크래시 방지)")
+                } else {
+                    currentKit?.deinitialize()
+                    Log.d("WhisperSTT", "✅ WhisperKit resources safely deinitialized.")
+                }
+            }.start()
+            
         } catch (e: Exception) {
             Log.e("WhisperSTT", "Error releasing resources", e)
         }
